@@ -1,0 +1,91 @@
+version: '3.8'
+
+services:
+  # Serviço do Banco de Dados PostgreSQL
+  postgres_db:
+    image: postgres:14
+    container_name: hotspot_postgres_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER}       # Lê do .env
+      POSTGRES_PASSWORD: ${DB_PASS}   # Lê do .env
+      POSTGRES_DB: ${DB_NAME}         # Lê do .env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - app_network
+
+  # Serviço da API Node.js (Backend)
+  api:
+    build:
+      context: ./hotspot-api
+      dockerfile: Dockerfile
+    container_name: hotspot_api_backend
+    restart: always
+    environment:
+      API_PORT: ${API_PORT}           # Porta interna da API
+      DB_HOST: postgres_db            # Host do BD dentro da rede Docker
+      DB_PORT: 5432                   # Porta padrão do Postgres dentro do contêiner
+      DB_USER: ${DB_USER}
+      DB_PASS: ${DB_PASS}
+      DB_NAME: ${DB_NAME}
+      MIKROTIK_HOST: ${MIKROTIK_HOST} # IP REAL do MikroTik na rede da VPS (ex: 10.199.0.3)
+      MIKROTIK_PORT: ${MIKROTIK_PORT} # Porta da API REST do MikroTik (443)
+      MIKROTIK_USER: ${MIKROTIK_USER}
+      MIKROTIK_PASS: ${MIKROTIK_PASS}
+      JWT_SECRET: ${JWT_SECRET}
+      RESEND_API_KEY: ${RESEND_API_KEY}
+      NOTIFICATION_EMAIL_FROM: ${NOTIFICATION_EMAIL_FROM}
+      NOTIFICATION_EMAIL_TO: ${NOTIFICATION_EMAIL_TO}
+    depends_on:
+      - postgres_db
+    networks:
+      - app_network
+    # Não mapeamos portas diretamente para o host aqui, pois o Nginx fará o proxy
+
+  # Serviço do Frontend Next.js
+  frontend:
+    build:
+      context: ./hotspot-manager
+      dockerfile: Dockerfile
+      args:
+        # **AQUI ESTÁ A CORREÇÃO CRÍTICA FINAL:** A URL da API para o frontend.
+        # Ele vai chamar a API através do Nginx Proxy Manager (interno ao Docker).
+        NEXT_PUBLIC_API_URL: http://209.105.242.169:8088/api
+    container_name: hotspot_frontend
+    restart: always
+    networks:
+      - app_network
+    depends_on:
+      - api
+    # Não mapeamos portas diretamente para o host aqui, pois o Nginx fará o proxy
+
+  # Serviço do Nginx Proxy Manager (Proxy Reverso e SSL)
+  nginx_proxy:
+    image: 'jc21/nginx-proxy-manager:latest'
+    container_name: hotspot_nginx_proxy
+    restart: always
+    ports:
+      # **ATENÇÃO: ESTAS SÃO AS PORTAS QUE SERÃO ACESSÍVEIS NA SUA VPS**
+      # Porta HTTP para o frontend (seu site). Ex: http://209.105.242.169:8088
+      - '8088:80'  
+      # Porta HTTPS para o frontend (seu site). Ex: https://209.105.242.169:8448
+      - '8448:443' 
+      # Porta para o painel administrativo do Nginx Proxy Manager. Ex: http://209.105.242.169:8181
+      - '8181:81'  
+    volumes:
+      - nginx-data:/data           # Volume persistente para configs e certificados do Nginx PM
+      - letsencrypt:/etc/letsencrypt # Volume para certificados Let's Encrypt
+    networks:
+      - app_network
+
+# Redes para comunicação interna entre os contêineres
+networks:
+  app_network:
+    driver: bridge
+
+# Volumes para persistência de dados do banco e do Nginx Proxy Manager
+volumes:
+  postgres_data:
+  nginx-data:
+  letsencrypt:
